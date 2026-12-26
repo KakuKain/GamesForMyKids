@@ -1,4 +1,4 @@
-import { PALETTE, QUICK_COLORS } from "./palette.js?v=1.0.0-beta.16";
+import { PALETTE, QUICK_COLORS } from "./palette.js?v=1.0.0-beta.17";
 const $ = (id) => document.getElementById(id);
 let noticeTimer;
 export function setStatus(message, { notify = false } = {}) {

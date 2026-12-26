@@ -6,15 +6,15 @@ import {
   doorAt,
   canExit,
   cloneBlocks,
-} from "./blocks.js?v=1.0.0-beta.16";
+} from "./blocks.js?v=1.0.0-beta.17";
 import {
   loadProgress,
   saveProgress,
   showLevelPicker,
   celebrate,
   makeHand,
-} from "./game-kit.js?v=1.0.0-beta.16";
-import { sounds } from "./sound.js?v=1.0.0-beta.16";
+} from "./game-kit.js?v=1.0.0-beta.17";
+import { sounds } from "./sound.js?v=1.0.0-beta.17";
 
 // Cats and their doors are told apart by color alone. The fills match the
 // cats in the pictures.

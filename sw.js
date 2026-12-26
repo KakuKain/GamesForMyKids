@@ -79,13 +79,34 @@ self.addEventListener("fetch", (event) => {
   event.respondWith(
     (async () => {
       const cache = await caches.open(artwork(event.request) ? ART : SHELL);
-      const hit = await cache.match(event.request);
+      const url = new URL(event.request.url);
+      const retry =
+        event.request.destination === "image" &&
+        url.searchParams.has("imageRetry");
+      if (retry) url.searchParams.delete("imageRetry");
+      const key = retry ? url.href : event.request;
+      const hit = !retry && (await cache.match(key));
       if (hit) return hit;
-      const response = await fetch(event.request);
+      let response;
+      try {
+        response = await fetch(event.request);
+      } catch (error) {
+        // An update may change thumbnail revisions before the family has
+        // downloaded the new pack. Never label the old file as current.
+
+        if (
+          event.request.destination === "image" &&
+          url.pathname.startsWith(ROOT.pathname + "assets/coloring/thumbs/")
+        ) {
+          const previous = await cache.match(event.request, {
+            ignoreSearch: true,
+          });
+          if (previous) return previous;
+        }
+        throw error;
+      }
       if (response.ok)
-        event.waitUntil(
-          cache.put(event.request, response.clone()).catch(() => {}),
-        );
+        event.waitUntil(cache.put(key, response.clone()).catch(() => {}));
       return response;
     })(),
   );

@@ -53,3 +53,23 @@ test("a sheet counts as offline-ready only with its current bundle and thumbnail
   put(thumb);
   assert.equal((await categoryStatus("ocean")).ready, 1);
 });
+
+test("warming the gallery skips cached thumbnails, tolerates failures and never downloads artwork", async (t) => {
+  const { cacheThumbnails } = await import("../modules/offline.js");
+  entries.clear();
+  const thumbs = Object.values(ART_METADATA).map((meta) => meta.thumb);
+  put(thumbs[0]);
+  const requests = [];
+  t.mock.method(globalThis, "fetch", async (url) => {
+    requests.push(url);
+    if (url === thumbs[1]) throw Error("offline");
+    if (url === thumbs[2]) return new Response("error page");
+    return new Response("image", { headers: { "content-type": "image/webp" } });
+  });
+  await cacheThumbnails();
+  assert.deepEqual(new Set(requests), new Set(thumbs.slice(1)));
+  assert.ok(
+    has(thumbs[0]) && !has(thumbs[1]) && !has(thumbs[2]) && has(thumbs.at(-1)),
+  );
+  assert.equal((await categoryStatus("ocean")).ready, 0);
+});

@@ -1,15 +1,20 @@
 import {
+  createDrafts,
+  downloadStatus,
+} from "./modules/drafts.js?v=1.0.0-beta.17";
+import {
   installUI,
   syncSizes,
   setStatus,
   holdToOpen,
   onHold,
-} from "./modules/ui.js?v=1.0.0-beta.16";
+} from "./modules/ui.js?v=1.0.0-beta.17";
 import {
+  cacheThumbnails,
   categoryStatus,
   downloadCategory,
   pruneArtCache,
-} from "./modules/offline.js?v=1.0.0-beta.16";
+} from "./modules/offline.js?v=1.0.0-beta.17";
 import {
   createWork,
   record,
@@ -18,27 +23,31 @@ import {
   moveCursor,
   addCheckpoint,
   hasVisibleContent,
-} from "./modules/history.js?v=1.0.0-beta.16";
+} from "./modules/history.js?v=1.0.0-beta.17";
 import {
   soundOn,
   setSoundOn,
   sounds,
-} from "./modules/sound.js?v=1.0.0-beta.16";
+} from "./modules/sound.js?v=1.0.0-beta.17";
 import {
   installMusic,
   musicVolume,
   setMusicVolume,
   updateMusic,
-} from "./modules/music.js?v=1.0.0-beta.16";
-import { celebrate } from "./modules/game-kit.js?v=1.0.0-beta.16";
-import { openStudio } from "./modules/storage.js?v=1.0.0-beta.16";
-import { createPainter } from "./modules/painter.js?v=1.0.0-beta.16";
+} from "./modules/music.js?v=1.0.0-beta.17";
+import { celebrate } from "./modules/game-kit.js?v=1.0.0-beta.17";
+import { openStudio } from "./modules/storage.js?v=1.0.0-beta.17";
+import { createPainter } from "./modules/painter.js?v=1.0.0-beta.17";
 import {
   ART_CATALOG,
   ART_CATEGORIES,
-} from "./assets/coloring/catalog.js?v=1.0.0-beta.16";
-import { loadArtwork, thumbnailURL } from "./modules/assets.js?v=1.0.0-beta.16";
-import { loadRegions } from "./modules/regions.js?v=1.0.0-beta.16";
+} from "./assets/coloring/catalog.js?v=1.0.0-beta.17";
+import {
+  loadArtwork,
+  thumbnailURL,
+  installImageRecovery,
+} from "./modules/assets.js?v=1.0.0-beta.17";
+import { loadRegions } from "./modules/regions.js?v=1.0.0-beta.17";
 import {
   surfaceFor,
   sameSurface,
@@ -47,21 +56,22 @@ import {
   toPixel,
   CANVAS_WIDTH,
   previewCrop,
-} from "./modules/surface.js?v=1.0.0-beta.16";
+} from "./modules/surface.js?v=1.0.0-beta.17";
 import {
   fillOperations,
   FILL_VERSION,
-} from "./modules/migrations.js?v=1.0.0-beta.16";
+} from "./modules/migrations.js?v=1.0.0-beta.17";
 import {
   planReplay,
   strokePen,
   pixelPlacement,
-} from "./modules/renderer.js?v=1.0.0-beta.16";
-import { createScheduler } from "./modules/scheduler.js?v=1.0.0-beta.16";
-import { PALETTE } from "./modules/palette.js?v=1.0.0-beta.16";
-import { installAppSupport } from "./modules/install.js?v=1.0.0-beta.16";
-import { createBlocksGame } from "./modules/game-blocks.js?v=1.0.0-beta.16";
-import { createRestaurantGame } from "./modules/game-restaurant.js?v=1.0.0-beta.16";
+} from "./modules/renderer.js?v=1.0.0-beta.17";
+import { createScheduler } from "./modules/scheduler.js?v=1.0.0-beta.17";
+import { PALETTE } from "./modules/palette.js?v=1.0.0-beta.17";
+import { installAppSupport } from "./modules/install.js?v=1.0.0-beta.17";
+import { createBlocksGame } from "./modules/game-blocks.js?v=1.0.0-beta.17";
+import { createRestaurantGame } from "./modules/game-restaurant.js?v=1.0.0-beta.17";
+installImageRecovery(document, window);
 const $ = (id) => document.getElementById(id),
   canvas = $("drawing"),
   ctx = canvas.getContext("2d"),
@@ -111,7 +121,7 @@ let editorLoaded = false,
   pendingWork,
   loadingEditor;
 // Without storage, recently opened works stay available for this visit.
-const workCache = new Map();
+const drafts = createDrafts((message) => setStatus(message, { notify: true }));
 const scheduler = createScheduler({
   blocked: () => !ready || !!stroke,
   onBusy(busy) {
@@ -140,6 +150,22 @@ function card(name, preview, lazy) {
   const b = document.createElement("button");
   b.setAttribute("aria-label", name);
   const img = new Image();
+  if (lazy || preview.includes("/category-")) {
+    const fallback = document.createElement("small");
+    fallback.className = "image-fallback";
+    fallback.textContent = lazy ? name : "圖片暫時無法開啟";
+    fallback.hidden = true;
+    img.onerror = () => {
+      img.loading = "eager";
+      img.hidden = true;
+      fallback.hidden = false;
+    };
+    img.onload = () => {
+      img.hidden = false;
+      fallback.hidden = true;
+    };
+    b.append(fallback);
+  }
   img.src = preview;
   img.decoding = "async";
   img.loading = lazy ? "lazy" : "eager";
@@ -456,7 +482,7 @@ const nextFrame = () =>
   new Promise((resolve) => requestAnimationFrame(resolve));
 // Builds the whole picture off screen, then swaps it in within one task, so
 // an undo, a resize or a sheet switch never shows a half-drawn frame.
-async function renderWork(work) {
+async function renderWork(work, previewOnly = false) {
   const plan = planReplay(work),
     state = plan.state,
     nextScene = state.scene,
@@ -504,6 +530,19 @@ async function renderWork(work) {
       pen = strokePen(offscreenPainter, action, view, mask);
     for (const point of action.points) pen(toPixel(point, view));
     if (i % 10 === 9) await nextFrame();
+  }
+  if (previewOnly) {
+    const lines = outlines.cloneNode(false);
+    lines.innerHTML = nextArtwork.lines;
+    return (
+      await framedPicture(300, {
+        paper: offscreen,
+        paint,
+        lines,
+        id: nextScene,
+        view,
+      })
+    ).toDataURL("image/png");
   }
   artwork = nextArtwork;
   scene = nextScene;
@@ -580,35 +619,34 @@ async function checkpointWork() {
   }
 }
 async function save() {
-  if (!ready || !studio || !editorLoaded || !currentWork) return;
-  try {
-    await studio.save(structuredClone(currentWork));
-    setStatus("已保存到這台手機 ✦");
-  } catch (error) {
-    // A closed connection was already explained when another tab upgraded.
-    if (error.code === "storage-closed") return;
-    setStatus(
-      error.name === "QuotaExceededError"
-        ? "儲存空間不足，請用「儲存」下載作品"
-        : "暫時無法保存，請用「儲存」下載作品",
-      { notify: true },
-    );
-  }
+  if (!ready || !editorLoaded || !currentWork) return true;
+  const saved = await drafts.save(studio, currentWork);
+  if (saved) setStatus("已保存到這台手機 ✦");
+  return saved;
 }
 function storageReplaced() {
-  setStatus("遊樂園已在其他分頁更新，回到首頁會重新整理", { notify: true });
+  setStatus("遊樂園已在其他分頁更新，請下載圖片後再重新整理", { notify: true });
   updatePending = true;
   refreshAfterUpdate();
 }
-async function exportCanvas() {
+function livePicture() {
+  return {
+    paper: canvas,
+    paint: svg,
+    lines: outlines,
+    id: scene,
+    view: currentView(),
+  };
+}
+async function exportCanvas({ paper, paint, lines, id, view } = livePicture()) {
   const out = document.createElement("canvas");
-  out.width = canvas.width;
-  out.height = canvas.height;
+  out.width = paper.width;
+  out.height = paper.height;
   const c = out.getContext("2d");
   c.fillStyle = "white";
-  c.fillRect(0, 0, canvas.width, canvas.height);
+  c.fillRect(0, 0, paper.width, paper.height);
   async function layer(node) {
-    const copy = prepareLayer(node.cloneNode(true), currentView());
+    const copy = prepareLayer(node.cloneNode(true), view);
     copy.setAttribute("xmlns", "http://www.w3.org/2000/svg");
     const img = new Image();
     img.src =
@@ -617,21 +655,21 @@ async function exportCanvas() {
     await img.decode();
     c.drawImage(img, 0, 0);
   }
-  if (scene !== "blank") await layer(svg);
-  c.drawImage(canvas, 0, 0);
-  if (scene !== "blank") await layer(outlines);
+  if (id !== "blank") await layer(paint);
+  c.drawImage(paper, 0, 0);
+  if (id !== "blank") await layer(lines);
   return out;
 }
 // The picture cut to the album's frame around the sheet, at most `side`
 // pixels wide or tall.
-async function framedPicture(side) {
-  const exported = await exportCanvas(),
+async function framedPicture(side, picture = livePicture()) {
+  const exported = await exportCanvas(picture),
     out = document.createElement("canvas"),
     crop = previewCrop(
-      surface,
+      picture.view.surface,
       {
-        blank: scene === "blank",
-        bounds: ART_CATALOG.find((item) => item.id === scene)?.bounds,
+        blank: picture.id === "blank",
+        bounds: ART_CATALOG.find((item) => item.id === picture.id)?.bounds,
       },
       exported.width,
       exported.height,
@@ -655,22 +693,22 @@ async function framedPicture(side) {
   return out;
 }
 async function keepArtwork() {
-  if (!ready || !editorLoaded || !currentWork) return;
-  if (!hasVisibleContent(currentWork)) {
-    await save();
-    return;
-  }
+  if (!ready || !editorLoaded || !currentWork) return true;
   if (
-    currentWork.preview &&
-    currentWork.previewRevision === currentWork.revision
+    hasVisibleContent(currentWork) &&
+    (!currentWork.preview ||
+      currentWork.previewRevision !== currentWork.revision)
   ) {
-    await save();
-    return;
+    try {
+      // Small data URLs also work in WebKit sessions that reject IndexedDB Blobs.
+      currentWork.preview = (await framedPicture(300)).toDataURL("image/png");
+      currentWork.previewRevision = currentWork.revision;
+    } catch (error) {
+      // The album can rebuild a thumbnail later. Always save the drawing.
+      console.warn("Preview skipped", error);
+    }
   }
-  const thumb = await framedPicture(300);
-  currentWork.preview = await canvasBlob(thumb);
-  currentWork.previewRevision = currentWork.revision;
-  await save();
+  return save();
 }
 function chooseColor(c) {
   color = c;
@@ -845,11 +883,6 @@ $("undo").onclick = () => scheduler.travel(-1);
 $("redo").onclick = () => scheduler.travel(1);
 async function switchWork(next) {
   await keepArtwork();
-  if (currentWork && !studio) {
-    workCache.delete(currentWork.scene);
-    workCache.set(currentWork.scene, currentWork);
-    if (workCache.size > 5) workCache.delete(workCache.keys().next().value);
-  }
   await renderWork(next);
   currentWork = next;
   startTool();
@@ -891,7 +924,7 @@ $("home-grid").onclick = (e) => {
       await ensureCurrent();
       if (id !== scene)
         await switchWork(
-          (await savedWork(id)) || workCache.get(id) || createWork(id),
+          drafts.get(id) || (await savedWork(id)) || createWork(id),
         );
       else startTool();
     }
@@ -940,8 +973,8 @@ function downloadBlob(blob, name) {
 $("download").onclick = () =>
   scheduler.run(async () => {
     downloadBlob(await canvasBlob(await exportCanvas()), "小小遊樂園.png");
-    await keepArtwork();
-    setStatus("作品已儲存，也可以下載圖片", { notify: true });
+    const saved = await keepArtwork();
+    setStatus(downloadStatus(saved), { notify: true });
   });
 let albumURLs = [];
 $("gallery").onclick = () =>
@@ -960,6 +993,19 @@ $("gallery").onclick = () =>
         : "以前的畫作";
       // A work whose strokes were all undone shows nothing, so it stays out.
       if (art.editable && !art.hasContent) continue;
+      if (art.editable && !art.preview) {
+        try {
+          const work = await studio.get(art.id);
+          if (!work) continue;
+          art.preview = await renderWork(work, true);
+          await studio.cachePreview(work, art.preview);
+        } catch (error) {
+          console.warn("Album preview unavailable", error);
+        } finally {
+          // The replay painter shares the editor's scratch buffer.
+          painter.resize();
+        }
+      }
       const picture =
         art.preview || art.image || (art.editable && thumbnailURL(art.scene));
       if (!picture) continue;
@@ -973,10 +1019,20 @@ $("gallery").onclick = () =>
         button.onclick = () => {
           const opened = navigation;
           scheduler.run(async () => {
-            const work = await studio.get(art.id);
+            const draft = drafts.get(art.scene);
+            const work =
+              draft?.id === art.id ? draft : await studio.get(art.id);
             if (!work) throw Error("Work missing");
-            await ensureCurrent();
-            await switchWork(work);
+            // A different active sheet may not be available offline.
+            if (editorLoaded) await switchWork(work);
+            else {
+              await renderWork(work);
+              currentWork = work;
+              editorLoaded = true;
+              pendingWork = null;
+              startTool();
+              await save();
+            }
             $("album").close();
             if (navigation === opened) showEditor();
           });
@@ -1025,9 +1081,10 @@ function albumItem(picture, art) {
 }
 // A deleted work must not come back when the open sheet is saved again.
 async function forgetWork(id) {
+  drafts.forget(id);
   if (pendingWork?.id === id) pendingWork = null;
   if (currentWork?.id !== id) return;
-  workCache.delete(currentWork.scene);
+
   currentWork = createWork(scene);
   if (editorLoaded) await renderWork(currentWork);
 }
@@ -1092,7 +1149,18 @@ function refreshAfterUpdate() {
   )
     return;
   updatePending = false;
-  save().finally(() => location.reload());
+  save().then((saved) => {
+    if (
+      saved &&
+      !drafts.unsaved &&
+      !scheduler.busy &&
+      !stroke &&
+      document.body.classList.contains("at-home") &&
+      !activeGame
+    )
+      location.reload();
+    else updatePending = true;
+  });
 }
 init().then(() => {
   refreshAfterUpdate();
@@ -1113,6 +1181,12 @@ if (
     new URLSearchParams(location.search).has("offline-qa"))
 ) {
   const hadController = !!navigator.serviceWorker.controller;
+  const warmGallery = () => {
+    if (navigator.onLine && !navigator.connection?.saveData)
+      cacheThumbnails().catch(() => {});
+  };
+  navigator.serviceWorker.ready.then(() => setTimeout(warmGallery, 2500));
+  window.addEventListener("online", warmGallery);
   navigator.serviceWorker.addEventListener("controllerchange", () => {
     if (hadController) {
       updatePending = true;

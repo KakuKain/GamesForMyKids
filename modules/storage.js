@@ -2,7 +2,7 @@ import {
   createWork,
   validWork,
   hasVisibleContent,
-} from "./history.js?v=1.0.0-beta.16";
+} from "./history.js?v=1.0.0-beta.17";
 
 function transaction(db, store, mode, action) {
   return new Promise((resolve, reject) => {
@@ -19,14 +19,19 @@ function transaction(db, store, mode, action) {
 // not load every stroke and checkpoint into memory.
 const SUMMARY = "summary:";
 // Version 2: hasContent ignores strokes that were undone.
-const SUMMARY_VERSION = 2;
+// Version 3 drops previews from earlier edits.
+const SUMMARY_VERSION = 3;
 function summarize(work) {
   return {
     version: SUMMARY_VERSION,
     id: work.id,
     scene: work.scene,
     updatedAt: work.updatedAt,
-    preview: work.preview || null,
+    preview:
+      work.previewRevision === work.revision ||
+      (work.previewRevision == null && work.revision === 0)
+        ? work.preview || null
+        : null,
     hasContent: hasVisibleContent(work),
   };
 }
@@ -96,47 +101,146 @@ export async function openStudio(
       ? Promise.reject(closedError())
       : transaction(db, store, mode, action);
   const get = (store, key) => run(store, "readonly", (s) => s.get(key));
+  // Queue snapshots of the same live document. Each write must use the token
+  // from its own last successful commit, even when strokes arrive rapidly.
+  const writes = new WeakMap();
+  function write(work, snapshot) {
+    if (closed) throw closedError();
+    return new Promise((resolve, reject) => {
+      const tx = db.transaction(["state", "works"], "readwrite"),
+        state = tx.objectStore("state"),
+        works = tx.objectStore("works"),
+        removed = state.get("removed:" + snapshot.id),
+        existing = works.get(snapshot.id);
+      let conflict = false;
+      existing.onsuccess = () => {
+        const stored = existing.result;
+        if (removed.result || stored?.storageToken !== work.storageToken) {
+          conflict = true;
+          tx.abort();
+          return;
+        }
+        // Updating a preview or checkpoint alone must not invalidate another
+        // tab that opened the same edit.
+        snapshot.storageToken =
+          stored && stored.revision === snapshot.revision
+            ? stored.storageToken
+            : crypto.randomUUID();
+        works.put(snapshot);
+        state.put(snapshot.id, "activeId");
+        state.put(summarize(snapshot), SUMMARY + snapshot.id);
+      };
+      tx.oncomplete = () => {
+        work.storageToken = snapshot.storageToken;
+        resolve();
+      };
+      tx.onabort = () =>
+        reject(
+          conflict
+            ? Object.assign(Error("Stale work"), { code: "storage-conflict" })
+            : tx.error,
+        );
+    });
+  }
   const studio = {
     async active() {
-      const id = await get("state", "activeId");
-      const current = id && (await get("works", id));
-      if (validWork(current)) return current;
-      const legacy = await get("state", "current");
-      if (
-        legacy &&
-        typeof legacy.scene === "string" &&
-        Array.isArray(legacy.fills)
-      ) {
-        const migrated = createWork(legacy.scene, legacy);
-        if (
-          typeof legacy.pixels === "string" &&
-          legacy.pixels.startsWith("data:image/png;base64,")
-        ) {
-          const binary = atob(legacy.pixels.split(",")[1]);
-          migrated.base = {
-            ...legacy,
-            pixels: new Blob(
-              [Uint8Array.from(binary, (c) => c.charCodeAt(0))],
-              { type: "image/png" },
-            ),
+      if (closed) throw closedError();
+      // Reserve the migration in the same transaction as the copy. Keep the
+      // original backup, but never import it again after removal.
+      return new Promise((resolve, reject) => {
+        const tx = db.transaction(["state", "works"], "readwrite"),
+          state = tx.objectStore("state"),
+          works = tx.objectStore("works"),
+          marker = state.get("draftMigrated"),
+          active = state.get("activeId");
+        let result = null;
+        active.onsuccess = () => {
+          if (active.result) {
+            const request = works.get(active.result);
+            request.onsuccess = () => {
+              if (validWork(request.result)) {
+                result = request.result;
+                if (!marker.result) state.put(true, "draftMigrated");
+              } else migrate();
+            };
+          } else migrate();
+        };
+        function migrate() {
+          if (marker.result) return;
+          const backup = state.get("current");
+          backup.onsuccess = () => {
+            const legacy = backup.result;
+            if (
+              !legacy ||
+              typeof legacy.scene !== "string" ||
+              !Array.isArray(legacy.fills)
+            )
+              return;
+            const migrated = createWork(legacy.scene, legacy);
+            if (
+              typeof legacy.pixels === "string" &&
+              legacy.pixels.startsWith("data:image/png;base64,")
+            ) {
+              const binary = atob(legacy.pixels.split(",")[1]);
+              migrated.base = {
+                ...legacy,
+                pixels: new Blob(
+                  [Uint8Array.from(binary, (c) => c.charCodeAt(0))],
+                  { type: "image/png" },
+                ),
+              };
+            }
+
+            migrated.storageToken = crypto.randomUUID();
+            works.put(migrated);
+            state.put(migrated.id, "activeId");
+            state.put(summarize(migrated), SUMMARY + migrated.id);
+            state.put(true, "draftMigrated");
+            result = migrated;
           };
         }
-        await studio.save(migrated);
-        // Keep the original current record and all legacy PNGs as migration backups.
-        return migrated;
-      }
-      return null;
+        tx.oncomplete = () => resolve(result);
+        tx.onabort = () => reject(tx.error);
+      });
     },
     async save(work) {
       if (!validWork(work)) throw new Error("Invalid editable work");
       if (closed) throw closedError();
+      const snapshot = structuredClone(work);
+      const previous = writes.get(work);
+      const commit = () => write(work, snapshot);
+      const pending = previous ? previous.then(commit, commit) : commit();
+      writes.set(work, pending);
+      try {
+        await pending;
+      } finally {
+        if (writes.get(work) === pending) writes.delete(work);
+      }
+    },
+    // Repair only the preview, without selecting the work or overwriting a
+    // newer drawing if another tab edited it during replay.
+    async cachePreview(work, preview) {
+      if (closed) throw closedError();
       return new Promise((resolve, reject) => {
-        const tx = db.transaction(["state", "works"], "readwrite");
-        tx.objectStore("works").put(work);
-        tx.objectStore("state").put(work.id, "activeId");
-        tx.objectStore("state").put(summarize(work), SUMMARY + work.id);
-        tx.oncomplete = resolve;
-        tx.onerror = () => reject(tx.error);
+        const tx = db.transaction(["works", "state"], "readwrite"),
+          works = tx.objectStore("works"),
+          request = works.get(work.id);
+        let saved = false;
+        request.onsuccess = () => {
+          const stored = request.result;
+          if (
+            !stored ||
+            stored.storageToken !== work.storageToken ||
+            stored.revision !== work.revision
+          )
+            return;
+          stored.preview = preview;
+          stored.previewRevision = stored.revision;
+          works.put(stored);
+          tx.objectStore("state").put(summarize(stored), SUMMARY + work.id);
+          saved = true;
+        };
+        tx.oncomplete = () => resolve(saved);
         tx.onabort = () => reject(tx.error);
       });
     },
@@ -159,8 +263,12 @@ export async function openStudio(
         tx.objectStore("works").delete(id);
         tx.objectStore("art").delete(id);
         state.delete(SUMMARY + id);
+        if (typeof id === "string") state.put(true, "removed:" + id);
         state.get("activeId").onsuccess = (e) => {
-          if (e.target.result === id) state.delete("activeId");
+          if (e.target.result === id) {
+            state.delete("activeId");
+            state.put(true, "draftMigrated");
+          }
         };
         tx.oncomplete = resolve;
         tx.onerror = () => reject(tx.error);

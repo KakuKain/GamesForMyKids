@@ -1,5 +1,5 @@
-import { ART_METADATA } from "../assets/coloring/catalog.js?v=1.0.0-beta.16";
-import { legacyScenes } from "./legacy-scenes.js?v=1.0.0-beta.16";
+import { ART_METADATA } from "../assets/coloring/catalog.js?v=1.0.0-beta.17";
+import { legacyScenes } from "./legacy-scenes.js?v=1.0.0-beta.17";
 
 const cache = new Map();
 // Errors carry a code so the interface never has to parse a message.
@@ -9,6 +9,7 @@ function artworkError(code, id, cause) {
   return error;
 }
 export function thumbnailURL(id) {
+  if (id === "blank") return "assets/ui/game-freedraw.webp";
   return ART_METADATA[id]?.thumb || `assets/coloring/${id}.svg`;
 }
 function validBundle(data, id) {
@@ -106,4 +107,48 @@ export async function loadArtwork(id) {
   cache.set(id, data);
   if (cache.size > 8) cache.delete(cache.keys().next().value);
   return data;
+}
+
+// A failed request can leave an image broken even after connectivity returns.
+// Retry once per connection, including dynamically created game pieces.
+export function installImageRecovery(root, network) {
+  const failed = new WeakSet();
+  // WebKit can reuse an earlier failed image for an identical URL.
+  let attempt = 0;
+  function retry(img) {
+    const path = img.getAttribute("src").replace(/[?&]imageRetry=\d+$/, "");
+    img.src =
+      path + (path.includes("?") ? "&" : "?") + "imageRetry=" + ++attempt;
+  }
+  root.addEventListener(
+    "error",
+    ({ target: img }) => {
+      if (
+        img.tagName !== "IMG" ||
+        !img.getAttribute("src")?.startsWith("assets/") ||
+        failed.has(img)
+      )
+        return;
+      failed.add(img);
+      const src = img.getAttribute("src");
+      setTimeout(() => {
+        if (
+          img.isConnected &&
+          img.getAttribute("src") === src &&
+          !img.naturalWidth &&
+          network.navigator.onLine
+        )
+          retry(img);
+      }, 600);
+    },
+    true,
+  );
+  network.addEventListener("online", () => {
+    for (const img of root.querySelectorAll('img[src^="assets/"]')) {
+      if (failed.has(img) && !img.naturalWidth) {
+        failed.delete(img);
+        retry(img);
+      }
+    }
+  });
 }

@@ -1,7 +1,7 @@
 import {
   ART_CATALOG,
   ART_METADATA,
-} from "../assets/coloring/catalog.js?v=1.0.0-beta.16";
+} from "../assets/coloring/catalog.js?v=1.0.0-beta.17";
 export const ART_CACHE = "little-art-studio-art-v1";
 const ROOT = new URL("../", import.meta.url);
 // An offline sheet needs its layered bundle and its grid thumbnail.
@@ -81,4 +81,34 @@ export async function pruneArtCache() {
     if (present.has(replacement) && (await cache.delete(request))) removed++;
   }
   return removed;
+}
+
+// Only the small gallery thumbnails (about 0.8 MB total). A missing image
+// must never block startup or make a full coloring pack count as downloaded.
+export async function cacheThumbnails() {
+  if (!("caches" in globalThis)) return;
+  const cache = await caches.open(ART_CACHE);
+  const urls = ART_CATALOG.map((item) => ART_METADATA[item.id].thumb);
+  let cursor = 0;
+  async function worker() {
+    while (cursor < urls.length) {
+      const url = urls[cursor++];
+      if (await cache.match(url)) continue;
+      try {
+        const response = await fetch(url);
+        if (
+          response.ok &&
+          response.headers.get("content-type")?.startsWith("image/")
+        )
+          await cache.put(url, response);
+      } catch (error) {
+        if (
+          error.name === "QuotaExceededError" ||
+          globalThis.navigator?.onLine === false
+        )
+          return;
+      }
+    }
+  }
+  await Promise.all([worker(), worker()]);
 }

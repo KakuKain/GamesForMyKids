@@ -236,3 +236,124 @@ test("an open request stuck behind another upgrade cannot block startup indefini
   request.onsuccess();
   assert.equal(request.result.closed, true);
 });
+
+test("a stale background save cannot undo edits or recreate a deleted work", async () => {
+  const indexed = new IDBFactory(),
+    a = await openStudio(indexed),
+    b = await openStudio(indexed);
+  const work = createWork("blank");
+  record(work, { type: "stroke", tool: "pen" });
+  await a.save(work);
+  const stale = await b.active();
+  record(work, { type: "stroke", tool: "pen" });
+  await a.save(work);
+  await assert.rejects(b.save(stale), { code: "storage-conflict" });
+  assert.equal((await a.active()).cursor, 2);
+  const fresh = await b.get(work.id);
+  await a.remove(work.id);
+  await assert.rejects(b.save(fresh), { code: "storage-conflict" });
+  assert.deepEqual(await b.list(), []);
+  assert.equal(await b.active(), null);
+  a.close();
+  b.close();
+});
+
+test("simultaneous edits at the same revision have exactly one winner", async () => {
+  const indexed = new IDBFactory(),
+    a = await openStudio(indexed),
+    b = await openStudio(indexed);
+  const left = createWork("kitty");
+  await a.save(left);
+  const right = await b.forScene("kitty");
+  record(left, { type: "fill", region: "sky", color: "pink" });
+  record(right, { type: "fill", region: "sky", color: "blue" });
+  const results = await Promise.allSettled([a.save(left), b.save(right)]);
+  const winner = results.findIndex((r) => r.status === "fulfilled");
+  assert.notEqual(winner, -1);
+  assert.equal(results[1 - winner].reason.code, "storage-conflict");
+  assert.deepEqual((await b.active()).actions, [left, right][winner].actions);
+  a.close();
+  b.close();
+});
+
+test("rapid autosaves capture each stroke and advance their own token in order", async () => {
+  const studio = await openStudio(new IDBFactory()),
+    work = createWork("blank");
+  const saves = [];
+  for (let i = 0; i < 12; i++) {
+    record(work, { type: "stroke", tool: "pen" });
+    saves.push(studio.save(work));
+  }
+  record(work, { type: "clear" });
+  await Promise.all(saves);
+  assert.equal((await studio.active()).cursor, 12);
+  await studio.save(work);
+  assert.equal((await studio.active()).cursor, 13);
+  studio.close();
+});
+
+test("a deleted pre-token document cannot be reinserted by an old snapshot", async () => {
+  const indexed = new IDBFactory(),
+    studio = await openStudio(indexed);
+  const work = createWork("blank");
+  await new Promise((resolve, reject) => {
+    const request = indexed.open("little-art-studio", 2);
+    request.onsuccess = () => {
+      const tx = request.result.transaction("works", "readwrite");
+      tx.objectStore("works").put(work);
+      tx.oncomplete = () => {
+        request.result.close();
+        resolve();
+      };
+      tx.onabort = () => reject(tx.error);
+    };
+  });
+  const stale = await studio.get(work.id);
+  await studio.remove(work.id);
+  await assert.rejects(studio.save(stale), { code: "storage-conflict" });
+  assert.equal(await studio.get(work.id), undefined);
+  studio.close();
+});
+
+test("concurrent legacy migration runs once and stays deleted on restart", async () => {
+  const indexed = new IDBFactory();
+  await legacyDB(indexed);
+  const a = await openStudio(indexed),
+    b = await openStudio(indexed);
+  const [left, right] = await Promise.all([a.active(), b.active()]);
+  assert.equal(left.id, right.id);
+  await a.remove(left.id);
+  a.close();
+  b.close();
+  const reopened = await openStudio(indexed);
+  assert.equal(await reopened.active(), null);
+  assert.deepEqual(
+    (await reopened.list()).map((item) => item.id),
+    [123],
+  );
+  reopened.close();
+});
+
+test("stale thumbnails are hidden and repaired without changing the active work", async () => {
+  const studio = await openStudio(new IDBFactory()),
+    work = createWork("blank");
+  record(work, { type: "stroke", tool: "pen" });
+  work.preview = new Blob(["old"]);
+  work.previewRevision = work.revision;
+  await studio.save(work);
+  const stale = await studio.get(work.id);
+  record(work, { type: "stroke", tool: "pen" });
+  await studio.save(work);
+  assert.equal((await studio.list())[0].preview, null);
+  const other = createWork("kitty");
+  await studio.save(other);
+  assert.equal(await studio.cachePreview(stale, stale.preview), false);
+  assert.equal(await studio.cachePreview(work, new Blob(["new"])), true);
+  assert.equal((await studio.active()).id, other.id);
+  const repaired = (await studio.list()).find((item) => item.id === work.id);
+  assert.equal(await repaired.preview.text(), "new");
+  await studio.remove(work.id);
+  assert.equal(await studio.cachePreview(work, new Blob()), false);
+  assert.equal(await studio.get(work.id), undefined);
+  studio.close();
+});

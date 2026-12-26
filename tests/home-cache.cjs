@@ -18,7 +18,14 @@ function store(name) {
     const entries = new Map();
     stores.set(name, {
       entries,
-      match: async (r) => entries.get(normalize(r))?.clone(),
+      match: async (r, options) => {
+        const url = normalize(r);
+        if (options?.ignoreSearch)
+          return [...entries]
+            .find(([key]) => key.split("?")[0] === url.split("?")[0])?.[1]
+            .clone();
+        return entries.get(url)?.clone();
+      },
       put: async (r, v) => entries.set(normalize(r), v.clone()),
       keys: async () => [...entries.keys()].map((url) => new LocalRequest(url)),
       addAll: async (files) => {
@@ -59,11 +66,16 @@ const environment = {
 };
 context = vm.createContext(environment);
 vm.runInContext(fs.readFileSync("sw.js", "utf8"), context);
-async function request(path, mode = "cors") {
+async function request(path, mode = "cors", destination = "") {
   let result;
   const pending = [];
   handlers.fetch({
-    request: { method: "GET", url: new URL(path, root).href, mode },
+    request: {
+      method: "GET",
+      url: new URL(path, root).href,
+      mode,
+      destination,
+    },
     respondWith: (r) => (result = r),
     waitUntil: (p) => pending.push(p),
   });
@@ -77,10 +89,33 @@ async function request(path, mode = "cors") {
   await job;
   const prepared = "assets/coloring/prepared/kitty.json?rev=stable";
   await request(prepared);
+  await request("assets/coloring/thumbs/kitty.webp?rev=old");
+  await request(
+    "assets/coloring/thumbs/test.webp?rev=1&imageRetry=5",
+    "no-cors",
+    "image",
+  );
+  assert.ok(
+    await store("little-art-studio-art-v1").match(
+      root + "assets/coloring/thumbs/test.webp?rev=1",
+    ),
+  );
   const before = calls;
   offline = true;
   assert.equal(await (await request(prepared)).text(), "network");
   assert.equal(calls, before);
+  const updatedThumb = "assets/coloring/thumbs/kitty.webp?rev=new";
+  assert.equal(
+    await (await request(updatedThumb, "no-cors", "image")).text(),
+    "network",
+    "old thumbnail still opens offline",
+  );
+  await assert.rejects(request(updatedThumb));
+  assert.equal(
+    await store("little-art-studio-art-v1").match(root + updatedThumb),
+    undefined,
+    "fallback must not mark a new revision downloaded",
+  );
   await assert.rejects(request("assets/coloring/prepared/rabbit.json?rev=new"));
   assert.equal(
     await (await request("", "navigate")).text(),
