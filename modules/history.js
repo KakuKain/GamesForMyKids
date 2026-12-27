@@ -50,7 +50,10 @@ export function hasVisibleContent(work) {
           (a.type === "fill" && a.color !== "white"),
       ) ||
     (start === 0 &&
-      !!(work.base.pixels || work.base.fills.some(([, c]) => c !== "white")))
+      !!(
+        work.base.pixels ||
+        work.base.fills.some(([, c]) => c !== "white" && c !== "none")
+      ))
   );
 }
 export function validWork(work) {

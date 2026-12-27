@@ -219,10 +219,9 @@ test("grown-ups' days run on and can always be done", () => {
     assert.equal(level.mode, "adult");
     assert.equal(level.tray, 10);
     assert.equal(level.customers.length % level.perDay, 0);
-    let state = start(level),
-      before;
+    let state = start(level);
     for (let d = 0; d < level.customers.length / level.perDay; d++) {
-      const day = generateDay(n + d, "adult", spec, before),
+      const day = generateDay(n + d, "adult"),
         first = d * level.perDay;
       assert.deepEqual(
         day.customers,
@@ -241,7 +240,6 @@ test("grown-ups' days run on and can always be done", () => {
         state = result.state;
       }
       assert.equal(state.served, first + level.perDay);
-      before = day.customers;
     }
     assert.ok(state.stacks.every((stack) => !stack.length));
   }
@@ -299,4 +297,53 @@ test("orders and parts have names", () => {
   for (const dish of Object.values(DISHES))
     for (const part of dish.parts)
       assert.ok(part === COOKER.makes || INGREDIENTS[part], part);
+});
+
+test("continuous service, restart and direct entry agree at each adult difficulty boundary", () => {
+  for (const n of [1, 9, 10, 11, 29, 30, 31, 49, 50, 51]) {
+    const level = generateLevel(n, "adult"),
+      day = generateDay(n, "adult");
+    let state = start(level);
+    for (const stack of solve(day)) state = tap(level, state, { stack }).state;
+    const next = generateLevel(n + 1, "adult");
+    assert.equal(next.stacks.length, n + 1 <= 10 ? 6 : n + 1 <= 30 ? 5 : 4);
+    const remaining = level.customers.slice(day.customers.length);
+    if (remaining.length) {
+      assert.deepEqual(remaining, next.customers);
+      assert.deepEqual(state.stacks, next.stacks);
+      assert.deepEqual(state.tray, []);
+      assert.deepEqual(
+        state.seats.map((s) => level.customers[s.customer]),
+        next.customers.slice(0, 2),
+      );
+    } else {
+      assert.ok([10, 30, 50].includes(n));
+      assert.equal(state.served, level.customers.length);
+      assert.ok(state.stacks.every((stack) => stack.length === 0));
+    }
+    for (const guest of next.customers.slice(0, 2))
+      assert.ok(
+        !day.customers.slice(-2).some((c) => c.animal === guest.animal),
+      );
+  }
+});
+
+test("100 adult days use the correct recipe counts and are solvable independently", () => {
+  for (let n = 1; n <= 100; n++) {
+    const day = generateDay(n, "adult");
+    assert.equal(day.stacks.length, n <= 10 ? 6 : n <= 30 ? 5 : 4);
+    assert.equal(day.customers.length, 10);
+    assert.equal(day.tray, 10);
+    checkLevel(day, "adult day " + n);
+  }
+});
+
+test("adult levels survive caller mutations and regeneration after cache eviction", () => {
+  const original = generateLevel(8, "adult"),
+    edited = generateLevel(8, "adult");
+  edited.stacks[0].pop();
+  edited.customers[0].animal = "unknown";
+  assert.deepEqual(generateLevel(8, "adult"), original);
+  for (let n = 11; n <= 18; n++) generateLevel(n, "adult");
+  assert.deepEqual(generateLevel(8, "adult"), original);
 });

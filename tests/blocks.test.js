@@ -272,3 +272,18 @@ test("a level is the same every time and callers cannot change it", () => {
   assert.notEqual(again.blocks[0].x, 99);
   assert.deepEqual(again, generateLevel(17));
 });
+
+test("door and cat changes never leak into another play or a regenerated level", () => {
+  for (const [n, mode] of [
+    [1, "kids"],
+    [18, "adult"],
+  ]) {
+    const original = generateLevel(n, mode),
+      edited = generateLevel(n, mode);
+    edited.doors[0].color = "invalid";
+    edited.blocks[0].x = -1;
+    assert.deepEqual(generateLevel(n, mode), original);
+    for (let i = 3; i <= 24; i++) generateLevel(i, "kids");
+    assert.deepEqual(generateLevel(n, mode), original);
+  }
+});

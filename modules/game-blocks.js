@@ -6,15 +6,15 @@ import {
   doorAt,
   canExit,
   cloneBlocks,
-} from "./blocks.js?v=1.0.0-beta.17";
+} from "./blocks.js?v=1.0.0-beta.18";
 import {
   loadProgress,
   saveProgress,
   showLevelPicker,
   celebrate,
   makeHand,
-} from "./game-kit.js?v=1.0.0-beta.17";
-import { sounds } from "./sound.js?v=1.0.0-beta.17";
+} from "./game-kit.js?v=1.0.0-beta.18";
+import { sounds } from "./sound.js?v=1.0.0-beta.18";
 
 // Cats and their doors are told apart by color alone. The fills match the
 // cats in the pictures.
@@ -157,7 +157,8 @@ export function createBlocksGame({ onBack }) {
     fence = 0,
     guide = false,
     guideTimer = 0,
-    hintTimer = 0;
+    hintTimer = 0,
+    winTimer = 0;
 
   function gap() {
     return Math.max(3, Math.round(cell * 0.06));
@@ -296,8 +297,18 @@ export function createBlocksGame({ onBack }) {
       { duration: 2600, iterations: Infinity, easing: "ease-in-out" },
     );
   }
-  function load(n, m = mode) {
+  function cancelEffects() {
+    clearTimeout(winTimer);
     clearTimeout(hintTimer);
+    clearTimeout(guideTimer);
+    board.querySelectorAll(".leaving").forEach((el) => el.remove());
+    root
+      .querySelectorAll(".nudge")
+      .forEach((el) => el.classList.remove("nudge"));
+    callHome();
+  }
+  function load(n, m = mode) {
+    cancelEffects();
     mode = progress.mode = m;
     level = generateLevel(n, m);
     blocks = cloneBlocks(level.blocks);
@@ -354,7 +365,10 @@ export function createBlocksGame({ onBack }) {
   function finish(moved) {
     if (!drag) return;
     const { el, pointer, before } = drag;
-    if (moved || drag.moved) history.push(before);
+    if (moved || drag.moved) {
+      history.push(before);
+      if (history.length > 100) history.shift();
+    }
     drag = null;
     el.classList.remove("dragging");
     if (el.hasPointerCapture(pointer)) el.releasePointerCapture(pointer);
@@ -372,10 +386,12 @@ export function createBlocksGame({ onBack }) {
           return friend;
         }),
       );
-      setTimeout(() => {
+      winTimer = setTimeout(() => {
         win.hidden = false;
-        celebrate(win);
-        $(".game-next").focus();
+        if (document.body.dataset.game === "blocks" && !dialog.open) {
+          celebrate(win);
+          $(".game-next").focus();
+        }
       }, 320);
     }
   }
@@ -491,9 +507,11 @@ export function createBlocksGame({ onBack }) {
   };
   $(".game-back").onclick = () => onBack();
   $(".game-undo").onclick = () => {
-    if (drag || !history.length) return;
+    if (drag || !history.length || !win.hidden) return;
+    cancelEffects();
     blocks = history.pop();
     render();
+    showHand();
   };
   $(".game-restart").onclick = () => {
     if (drag) return;

@@ -1,20 +1,33 @@
 // Parts every game screen shares: progress remembered on this device, the
 // level picker dialog, the cheer for a cleared level and the hand that shows
 // what to do.
-import { sounds } from "./sound.js?v=1.0.0-beta.17";
+import { sounds } from "./sound.js?v=1.0.0-beta.18";
 
 // Progress is a convenience: private mode or blocked storage starts from the
 // first level, and the game works without saving.
+function restoreTrack(track) {
+  const positive = (n) => Number.isSafeInteger(n) && n > 0 && n <= 0xffffffff;
+  const level = positive(track?.level) ? track.level : 1;
+  return {
+    level,
+    unlocked: positive(track?.unlocked)
+      ? Math.max(level, track.unlocked)
+      : level,
+  };
+}
 export function loadProgress(key) {
   try {
     const saved = JSON.parse(localStorage.getItem(key));
-    if (Number.isInteger(saved?.level) && Number.isInteger(saved?.unlocked))
-      return saved;
+    const progress = restoreTrack(saved);
+    if (saved?.adult || saved?.mode === "adult")
+      progress.adult = restoreTrack(saved.adult);
+    if (saved?.mode === "adult") progress.mode = "adult";
+    return progress;
   } catch {
-    // Start from the first level.
+    return restoreTrack();
   }
-  return { level: 1, unlocked: 1 };
 }
+
 export function saveProgress(key, progress) {
   try {
     localStorage.setItem(key, JSON.stringify(progress));

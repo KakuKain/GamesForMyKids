@@ -22,6 +22,7 @@ seen = set()
 prepared = folder / 'prepared'
 prepared.mkdir(exist_ok=True)
 metadata = {}
+details = json.loads((root / 'scripts/fill-details.json').read_text())
 graphics = {'path', 'ellipse', 'circle', 'rect', 'polygon', 'polyline', 'line', 'text', 'image', 'use'}
 ET.register_namespace('', 'http://www.w3.org/2000/svg')
 
@@ -106,10 +107,18 @@ for item in items:
             name = element.get('id')
             line_xml = line_xml.replace(f'id="{name}"', f'id="outline-{name}"')
             line_xml = line_xml.replace(f'url(#{name})', f'url(#outline-{name})')
+    # Supplementary cells live below the original ink; no existing ID is
+    # removed or reused. Their paths use the original sheet coordinates.
+    for key, path in details.get(ident, {}).items():
+        assert key not in regions and key.startswith('detail-')
+        ET.SubElement(paints, '{http://www.w3.org/2000/svg}path', {
+            'data-region': key, 'fill': 'white', 'stroke': 'none',
+            'fill-rule': 'evenodd', 'pointer-events': 'fill', 'd': path})
+        regions.append(key)
     content = {'schemaVersion': 1, 'id': ident,
                'viewBox': box, 'paint': children_xml(paints), 'lines': line_xml,
                'regions': [{'id': e.get('data-region'), 'group': e.get('data-fill-group')}
-                           for e in svg.iter() if 'data-region' in e.attrib]}
+                           for e in paints.iter() if 'data-region' in e.attrib]}
     # The revision follows the generated bundle, so editing this script only
     # changes download URLs (and offline packs) when the output changes.
     revision = hashlib.sha256(json.dumps(content, ensure_ascii=False, sort_keys=True)

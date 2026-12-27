@@ -10,6 +10,36 @@ function trim(current) {
     cache.delete(key);
   }
 }
+// At a shared edge of two paths in one paint group, antialiasing can
+// leave unlabeled pixels. Only bridge a one-pixel seam inside that group.
+export function closeMaskSeams(labels, width, height) {
+  const patches = [];
+  for (let y = 1; y < height - 1; y++) {
+    for (let x = 1; x < width - 1; x++) {
+      const i = y * width + x;
+      if (labels[i]) continue;
+      const a =
+        labels[i - 1] ||
+        labels[i + 1] ||
+        labels[i - width] ||
+        labels[i + width];
+      if (!a) continue;
+      const neighbors = [
+        labels[i - 1],
+        labels[i + 1],
+        labels[i - width],
+        labels[i + width],
+      ];
+      if (
+        neighbors.every((v) => !v || v === a) &&
+        ((neighbors[0] && neighbors[1]) || (neighbors[2] && neighbors[3]))
+      )
+        patches.push(i, a);
+    }
+  }
+  for (let j = 0; j < patches.length; j += 2)
+    labels[patches[j]] = patches[j + 1];
+}
 export async function loadRegions(svg, artwork, width, height, surface) {
   const key = JSON.stringify([
     artwork.id,
@@ -89,6 +119,7 @@ export async function loadRegions(svg, artwork, width, height, surface) {
       b.bottom = Math.max(b.bottom, y);
     }
   }
+  closeMaskSeams(labels, width, height);
   const masks = new Map();
   const result = {
     bytes: labels.byteLength,

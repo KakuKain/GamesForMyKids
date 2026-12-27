@@ -15,7 +15,8 @@
 // start easy enough to finish by tapping anything. The grown-ups' (adult)
 // restaurant never closes: day after day the customers keep coming, the
 // stacks never run out and the tray has ten places.
-import { seeded, shuffle } from "./random.js?v=1.0.0-beta.17";
+import { createLevelCache } from "./level-cache.js?v=1.0.0-beta.18";
+import { seeded, shuffle } from "./random.js?v=1.0.0-beta.18";
 
 // Each ingredient and dish has a picture named after its id in
 // assets/games/restaurant/ (food-<id>.webp).
@@ -296,19 +297,26 @@ export function levelSpec(n, mode = "kids") {
   return { customers: 10, seats: 3, menu: all, stacks: 6, tray: 3, lucky: 10 };
 }
 
-// Customers in order, after the ones `before` (the day before, when days
-// run on). The first one orders the newest dish on the menu, so a level
-// that brings one in always shows it. No animal sits twice at once, nor
-// comes right back.
-function makeCustomers(spec, rand, newest, before = []) {
+// The first guests are determined by day number, even after a restart.
+// Reserve tomorrow's opening pair so today's last guests cannot repeat.
+function openingGuests(n, seats) {
+  return shuffle(Object.keys(ANIMALS), seeded(Math.imul(n, 0x9e3779b1))).slice(
+    0,
+    seats,
+  );
+}
+function makeCustomers(spec, rand, newest, opening, tomorrow) {
   const animals = Object.keys(ANIMALS),
     customers = [];
   for (let i = 0; i < spec.customers; i++) {
-    const recent = [...before, ...customers]
-        .slice(-spec.seats)
-        .map((c) => c.animal),
-      choices = animals.filter((a) => !recent.includes(a)),
-      animal = choices[Math.floor(rand() * choices.length)],
+    const recent = customers.slice(-spec.seats).map((c) => c.animal),
+      choices = animals.filter(
+        (a) =>
+          !recent.includes(a) &&
+          (i < spec.customers - spec.seats || !tomorrow.includes(a)),
+      ),
+      draw = choices[Math.floor(rand() * choices.length)],
+      animal = opening[i] ?? draw,
       dish =
         i === 0 && newest
           ? newest
@@ -395,17 +403,18 @@ function stacksFor(customers, count, rand) {
   return stacks;
 }
 
-// Day n: its customers, after the ones `before` when days run on, and the
-// stacks holding exactly their ingredients. The same every time, on every
-// device.
-export function generateDay(n, mode, spec, before) {
+// A day's menu, guests and stacks depend only on its number and mode.
+export function generateDay(n, mode = "kids") {
+  const spec = levelSpec(n, mode),
+    opening = mode === "adult" ? openingGuests(n, spec.seats) : [],
+    tomorrow = mode === "adult" ? openingGuests(n + 1, spec.seats) : [];
   const rand = seeded(
     Math.imul(n, 2246822519) ^ (mode === "adult" ? 0x6c078965 : 0x2545f491),
   );
   const previous = n > 1 ? levelSpec(n - 1, mode).menu : [],
     newest = spec.menu.find((dish) => !previous.includes(dish));
   for (let tries = 0; ; tries++) {
-    const customers = makeCustomers(spec, rand, newest, before),
+    const customers = makeCustomers(spec, rand, newest, opening, tomorrow),
       day = {
         seats: spec.seats,
         tray: spec.tray,
@@ -426,15 +435,11 @@ export function generateDay(n, mode, spec, before) {
   }
 }
 
-// Level n of the children's ("kids") or the grown-ups' ("adult") days. A
-// grown-ups' level runs on for AHEAD days from day n: their customers one
-// after another, and under each stack's ingredients for day n come those
-// for the next day, and so on, so the stacks never run out. `perDay`
-// customers make a day. Each day can be done by itself, and a day's
-// customers sit down only once the day before is over (nextDay()), so
-// playing each day as it would be played alone gets through them all.
+// Batch only days with the same pantry layout. At a difficulty change the
+// screen loads the next batch after the last guest leaves. Fixed boundaries
+// keep even the ingredients below today's stacks identical on restart.
 const AHEAD = 20;
-const cache = new Map();
+const cache = createLevelCache(6);
 export function generateLevel(n, mode = "kids") {
   const key = `${mode}:${n}`;
   let level = cache.get(key);
@@ -442,8 +447,11 @@ export function generateLevel(n, mode = "kids") {
     const spec = levelSpec(n, mode);
     if (mode === "adult") {
       const days = [];
-      for (let d = n; d < n + AHEAD; d++)
-        days.push(generateDay(d, mode, spec, days.at(-1)?.customers));
+      const end = n <= 10 ? 10 : 10 + Math.ceil((n - 10) / AHEAD) * AHEAD;
+      for (let d = n; d <= end; d++) {
+        if (levelSpec(d, mode).stacks !== spec.stacks) break;
+        days.push(generateDay(d, mode));
+      }
       level = {
         seats: spec.seats,
         tray: spec.tray,
@@ -454,7 +462,7 @@ export function generateLevel(n, mode = "kids") {
         ),
         perDay: spec.customers,
       };
-    } else level = generateDay(n, mode, spec);
+    } else level = generateDay(n, mode);
     level = {
       n,
       mode,

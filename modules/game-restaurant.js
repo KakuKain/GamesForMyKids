@@ -14,15 +14,15 @@ import {
   destination,
   describeOrder,
   partName,
-} from "./restaurant.js?v=1.0.0-beta.17";
+} from "./restaurant.js?v=1.0.0-beta.18";
 import {
   loadProgress,
   saveProgress,
   showLevelPicker,
   celebrate,
   makeHand,
-} from "./game-kit.js?v=1.0.0-beta.17";
-import { sounds } from "./sound.js?v=1.0.0-beta.17";
+} from "./game-kit.js?v=1.0.0-beta.18";
+import { sounds } from "./sound.js?v=1.0.0-beta.18";
 
 // The screen's markup. It is added after the home screen the first time
 // the game opens, so the page itself carries no game.
@@ -414,7 +414,14 @@ export function createRestaurantGame({ onBack }) {
 
   // The flying copy of a picture, from one place to another, sized to each.
   function fly(from, to, id, toScale = 1) {
-    if (reducedMotion.matches || !from || !to) return Promise.resolve();
+    if (
+      reducedMotion.matches ||
+      !from ||
+      !to ||
+      !from.offsetWidth ||
+      !to.offsetWidth
+    )
+      return Promise.resolve();
     const a = from.getBoundingClientRect(),
       b = to.getBoundingClientRect(),
       size = Math.min(a.width, a.height) * 0.8,
@@ -491,17 +498,17 @@ export function createRestaurantGame({ onBack }) {
       let source = button;
       if (from.stack !== undefined) {
         source = button.firstElementChild;
-        const stack = state.stacks[from.stack];
-        setTimeout(() => fillStack(button, stack));
       } else if (from.cooker) source = cookerEl();
       else if (from.tray !== undefined) {
         source = pantry.querySelectorAll(".restaurant-tray-place")[from.tray];
         shownTray.splice(from.tray, 1);
-        setTimeout(showTray);
       }
       const place = target(to, item);
       if (to.tray) shownTray.push(item);
-      await wait(fly(source, place, item));
+      const flight = fly(source, place, item);
+      if (from.stack !== undefined) fillStack(button, state.stacks[from.stack]);
+      if (from.tray !== undefined) showTray();
+      await wait(flight);
       if (to.tray) showTray();
       else place?.classList.add("filled");
     } else if (event.type === "cook") {
@@ -564,23 +571,27 @@ export function createRestaurantGame({ onBack }) {
       said.textContent = describeOrder(level.customers[event.customer]);
       if (guide) guideTimer = setTimeout(showHand, 1200);
     } else if (event.type === "done") {
-      // The grown-ups' days ran out (they run on for weeks): more follow.
+      // After the last guest, rebuild the pantry for the next batch.
       if (mode === "adult") {
         load(track().level);
         return;
       }
-      track().unlocked = Math.max(track().unlocked, level.n + 1);
-      saveProgress(KEY, progress);
-      // The cleared card shows the day's customers, all fed.
-      $(".win-friends").replaceChildren(
-        ...level.customers.map(({ animal }, i) => {
-          const friend = document.createElement("span");
-          friend.append(picture("animal", animal));
-          friend.style.setProperty("--i", i);
-          return friend;
-        }),
-      );
-      win.hidden = false;
+
+      showWin();
+    }
+  }
+  function showWin(silent = false) {
+    // The cleared card shows the day's customers, all fed.
+    $(".win-friends").replaceChildren(
+      ...level.customers.map(({ animal }, i) => {
+        const friend = document.createElement("span");
+        friend.append(picture("animal", animal));
+        friend.style.setProperty("--i", i);
+        return friend;
+      }),
+    );
+    win.hidden = false;
+    if (!silent && !dialog.open) {
       celebrate(win);
       $(".game-next").focus();
     }
@@ -600,7 +611,7 @@ export function createRestaurantGame({ onBack }) {
       if (error === STALE) return;
       throw error;
     }
-    if (long) {
+    if (long && epoch === mine) {
       busy = false;
       render();
       if (guide) showHand();
@@ -623,27 +634,29 @@ export function createRestaurantGame({ onBack }) {
     history.push(state);
     state = result.state;
     $(".game-undo").disabled = false;
-    const left = state.stacks[pick.stack];
-    button.disabled = !left.length;
-    button.setAttribute(
-      "aria-label",
-      left.length ? INGREDIENTS[left.at(-1)].name : "空的",
-    );
     // A grown-ups' day is over once its customers have eaten: the next
     // visit starts from the day after.
     if (mode === "adult") {
       const day = level.n + Math.floor(state.served / level.perDay);
       if (day > track().level) {
+        // Undo must not return to yesterday while restart and resume
+        // already point to today. Release the old stack snapshots too.
+        history = [];
         track().level = day;
         track().unlocked = Math.max(track().unlocked, day);
         saveProgress(KEY, progress);
       }
     }
+    if (mode === "kids" && state.served === level.customers.length) {
+      track().unlocked = Math.max(track().unlocked, level.n + 1);
+      saveProgress(KEY, progress);
+    }
     play(result.events, button);
   });
   $(".game-back").onclick = () => onBack();
   $(".game-undo").onclick = () => {
-    if (busy || !history.length) return;
+    if (busy || !history.length || !win.hidden) return;
+    epoch++;
     state = history.pop();
     document
       .querySelectorAll(".restaurant-flying")
@@ -691,10 +704,22 @@ export function createRestaurantGame({ onBack }) {
   return {
     open() {
       if (!level) load(track().level);
+      else if (guide) showHand();
     },
     close() {
-      // A customer in the middle of eating carries on while hidden; only
-      // an ingredient still in the air is cleared away.
+      // Finish the logical move without playing sounds or flying ingredients
+      // over the home screen. A completed day resumes on its proper screen.
+      epoch++;
+      clearTimeout(guideTimer);
+      busy = false;
+      if (level && win.hidden) {
+        cookerEl()?.classList.remove("cooking");
+        render();
+        if (state.served === level.customers.length) {
+          if (mode === "adult") level = null;
+          else showWin(true);
+        }
+      }
       document
         .querySelectorAll(".restaurant-flying")
         .forEach((el) => el.remove());

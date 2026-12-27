@@ -4,7 +4,8 @@
 // edges. A block slides one cell at a time through empty cells, in any
 // direction the child drags it, and leaves the board when it is pushed out
 // through a door of its own color that is at least as wide as the block.
-import { seeded, shuffle } from "./random.js?v=1.0.0-beta.17";
+import { createLevelCache } from "./level-cache.js?v=1.0.0-beta.18";
+import { seeded, shuffle } from "./random.js?v=1.0.0-beta.18";
 
 export const COLORS = ["pink", "yellow", "blue", "green", "purple"];
 
@@ -426,7 +427,7 @@ function inFront(level, block, door) {
 }
 
 // Level n of the children's ("kids") or the grown-ups' ("adult") levels.
-const cache = new Map();
+const cache = createLevelCache(20);
 export function generateLevel(n, mode = "kids") {
   const key = `${mode}:${n}`;
   let level = cache.get(key) || (mode === "kids" && FIRST_LEVELS[n - 1]);
@@ -457,5 +458,5 @@ export function generateLevel(n, mode = "kids") {
   }
   cache.set(key, { ...level, n, mode });
   // Callers may move blocks around; never hand out the cached ones.
-  return { ...level, n, mode, blocks: cloneBlocks(level.blocks) };
+  return structuredClone({ ...level, n, mode });
 }

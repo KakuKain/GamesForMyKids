@@ -1,20 +1,21 @@
+import { installZoom } from "./modules/zoom.js?v=1.0.0-beta.18";
 import {
   createDrafts,
   downloadStatus,
-} from "./modules/drafts.js?v=1.0.0-beta.17";
+} from "./modules/drafts.js?v=1.0.0-beta.18";
 import {
   installUI,
   syncSizes,
   setStatus,
   holdToOpen,
   onHold,
-} from "./modules/ui.js?v=1.0.0-beta.17";
+} from "./modules/ui.js?v=1.0.0-beta.18";
 import {
   cacheThumbnails,
   categoryStatus,
   downloadCategory,
   pruneArtCache,
-} from "./modules/offline.js?v=1.0.0-beta.17";
+} from "./modules/offline.js?v=1.0.0-beta.18";
 import {
   createWork,
   record,
@@ -23,31 +24,31 @@ import {
   moveCursor,
   addCheckpoint,
   hasVisibleContent,
-} from "./modules/history.js?v=1.0.0-beta.17";
+} from "./modules/history.js?v=1.0.0-beta.18";
 import {
   soundOn,
   setSoundOn,
   sounds,
-} from "./modules/sound.js?v=1.0.0-beta.17";
+} from "./modules/sound.js?v=1.0.0-beta.18";
 import {
   installMusic,
   musicVolume,
   setMusicVolume,
   updateMusic,
-} from "./modules/music.js?v=1.0.0-beta.17";
-import { celebrate } from "./modules/game-kit.js?v=1.0.0-beta.17";
-import { openStudio } from "./modules/storage.js?v=1.0.0-beta.17";
-import { createPainter } from "./modules/painter.js?v=1.0.0-beta.17";
+} from "./modules/music.js?v=1.0.0-beta.18";
+import { celebrate } from "./modules/game-kit.js?v=1.0.0-beta.18";
+import { openStudio } from "./modules/storage.js?v=1.0.0-beta.18";
+import { createPainter } from "./modules/painter.js?v=1.0.0-beta.18";
 import {
   ART_CATALOG,
   ART_CATEGORIES,
-} from "./assets/coloring/catalog.js?v=1.0.0-beta.17";
+} from "./assets/coloring/catalog.js?v=1.0.0-beta.18";
 import {
   loadArtwork,
   thumbnailURL,
   installImageRecovery,
-} from "./modules/assets.js?v=1.0.0-beta.17";
-import { loadRegions } from "./modules/regions.js?v=1.0.0-beta.17";
+} from "./modules/assets.js?v=1.0.0-beta.18";
+import { loadRegions } from "./modules/regions.js?v=1.0.0-beta.18";
 import {
   surfaceFor,
   sameSurface,
@@ -56,21 +57,21 @@ import {
   toPixel,
   CANVAS_WIDTH,
   previewCrop,
-} from "./modules/surface.js?v=1.0.0-beta.17";
+} from "./modules/surface.js?v=1.0.0-beta.18";
 import {
   fillOperations,
   FILL_VERSION,
-} from "./modules/migrations.js?v=1.0.0-beta.17";
+} from "./modules/migrations.js?v=1.0.0-beta.18";
 import {
   planReplay,
   strokePen,
   pixelPlacement,
-} from "./modules/renderer.js?v=1.0.0-beta.17";
-import { createScheduler } from "./modules/scheduler.js?v=1.0.0-beta.17";
-import { PALETTE } from "./modules/palette.js?v=1.0.0-beta.17";
-import { installAppSupport } from "./modules/install.js?v=1.0.0-beta.17";
-import { createBlocksGame } from "./modules/game-blocks.js?v=1.0.0-beta.17";
-import { createRestaurantGame } from "./modules/game-restaurant.js?v=1.0.0-beta.17";
+} from "./modules/renderer.js?v=1.0.0-beta.18";
+import { createScheduler } from "./modules/scheduler.js?v=1.0.0-beta.18";
+import { PALETTE } from "./modules/palette.js?v=1.0.0-beta.18";
+import { installAppSupport } from "./modules/install.js?v=1.0.0-beta.18";
+import { createBlocksGame } from "./modules/game-blocks.js?v=1.0.0-beta.18";
+import { createRestaurantGame } from "./modules/game-restaurant.js?v=1.0.0-beta.18";
 installImageRecovery(document, window);
 const $ = (id) => document.getElementById(id),
   canvas = $("drawing"),
@@ -310,6 +311,7 @@ function showHome(
   // A stroke still pressed when the editor closes (a back gesture that began
   // on the canvas) never receives its pointerup and would block every tap.
   if (stroke) finish({ pointerId: stroke.id });
+  resetZoom();
   closeGame();
   if (section !== homeSection || category !== homeCategory) {
     homeSection = section;
@@ -374,7 +376,7 @@ window.addEventListener("pageshow", (e) => {
 function measurePaper() {
   const home = document.body.classList.contains("at-home");
   if (home) document.body.classList.remove("at-home");
-  const rect = canvas.getBoundingClientRect();
+  const rect = $("paper").getBoundingClientRect();
   if (home) document.body.classList.add("at-home");
   return rect;
 }
@@ -435,6 +437,7 @@ function setTool(value) {
 // A sheet opens with fill, so a small child colors a whole part with one
 // tap; the blank canvas opens with the pencil.
 function startTool() {
+  resetZoom();
   setTool(scene === "blank" ? "pen" : "fill");
 }
 function selectorFor(by, id) {
@@ -497,6 +500,19 @@ async function renderWork(work, previewOnly = false) {
   const paint = svg.cloneNode(false);
   paint.innerHTML = nextArtwork.paint;
   prepareLayer(paint, view);
+  // Before these pockets were independent, a saved backing color also
+  // colored them. Let it show through until the child fills the pocket.
+  if (
+    work.inheritDetails === undefined &&
+    paint.querySelector('[data-region^="detail-"]')
+  )
+    work.inheritDetails =
+      work.assetRevision !== nextArtwork.revision &&
+      !!(work.actions.length || work.base.fills.length || work.base.pixels);
+  if (work.inheritDetails)
+    paint
+      .querySelectorAll('[data-region^="detail-"]')
+      .forEach((el) => el.setAttribute("fill", "none"));
   if (plan.cleared)
     paint
       .querySelectorAll("[data-region]")
@@ -523,9 +539,28 @@ async function renderWork(work, previewOnly = false) {
         await decodeImage(state.pixels),
         ...pixelPlacement(state, view, blank),
       );
+  // Older pencil marks were clipped to the unsplit backing. Replay them
+  // against that geometry without widening any newly drawn strokes.
+  let originalRegions;
   for (const [i, action] of plan.strokes.entries()) {
+    const original =
+      work.inheritDetails && !action.splitRegions && action.region;
+    if (original && !originalRegions) {
+      const oldPaint = paint.cloneNode(true);
+      oldPaint
+        .querySelectorAll('[data-region^="detail-"]')
+        .forEach((el) => el.remove());
+      originalRegions = await loadRegions(
+        oldPaint,
+        { ...nextArtwork, revision: nextArtwork.revision + "-unsplit" },
+        view.width,
+        view.height,
+        nextSurface,
+      );
+    }
     const mask = action.region
-        ? nextRegions?.mask(action.region) || null
+        ? (original ? originalRegions : nextRegions)?.mask(action.region) ||
+          null
         : null,
       pen = strokePen(offscreenPainter, action, view, mask);
     for (const point of action.points) pen(toPixel(point, view));
@@ -738,14 +773,26 @@ function scheduleSave() {
     checkpointWork();
   }, 350);
 }
-svg.addEventListener("pointerdown", (e) => {
-  const region = e.target.closest("[data-region]");
-  if (!ready || scheduler.busy || tool !== "fill" || !region) return;
-  const group = region.dataset.fillGroup,
-    key = group ? "group:" + group : region.dataset.region;
-  const targets = group
-    ? svg.querySelectorAll(selectorFor("group", group))
-    : [region];
+function fillAt(e) {
+  if (!ready || scheduler.busy || tool !== "fill" || e.button !== 0) return;
+  const region = (
+    document.elementFromPoint(e.clientX, e.clientY) ?? e.target
+  ).closest("[data-region]");
+  const p = point(e);
+  // Exact SVG hits keep tiny shapes selectable at high zoom. On an ink
+  // edge or a seam use the same semantic map as the pencil.
+  const key = region
+    ? region.dataset.fillGroup
+      ? "group:" + region.dataset.fillGroup
+      : region.dataset.region
+    : regions?.hit(p.x, p.y);
+  if (!key) return;
+  const targets = svg.querySelectorAll(
+    key.startsWith("group:")
+      ? selectorFor("group", key.slice(6))
+      : selectorFor("region", key),
+  );
+  if (!targets.length) return;
   if ([...targets].every((el) => el.getAttribute("fill") === color)) return;
   pauseBackgroundWork();
   paintRegion(svg, key, color);
@@ -753,7 +800,8 @@ svg.addEventListener("pointerdown", (e) => {
   commitAction({ type: "fill", region: key, color });
   sounds.pop();
   sparkle(e.clientX, e.clientY, color);
-});
+}
+svg.addEventListener("pointerdown", fillAt);
 // A filled part pops, and a ring of its new color spreads from the finger.
 function sparkle(x, y, c) {
   if (matchMedia("(prefers-reduced-motion: reduce)").matches) return;
@@ -792,10 +840,11 @@ canvas.onpointerdown = (e) => {
     scheduleSave();
     return;
   }
-  canvas.setPointerCapture(e.pointerId);
+  if (e.pointerType !== "touch") canvas.setPointerCapture(e.pointerId);
   const view = currentView(),
     action = {
       type: "stroke",
+      splitRegions: true,
       tool,
       color,
       region,
@@ -843,6 +892,25 @@ canvas.onpointerup = finish;
 canvas.onpointercancel = finish;
 // Hiding the canvas or a system gesture takes the pointer away mid-stroke.
 canvas.onlostpointercapture = finish;
+const resetZoom = installZoom($("paper"), $("sheet-view"), {
+  allowed: () => ready && !scheduler.busy && !stroke,
+  threshold: () => (tool === "fill" ? 12 : 4),
+  begin(e) {
+    if (tool !== "fill") canvas.onpointerdown(e);
+  },
+  tap(e) {
+    if (tool === "fill") fillAt(e);
+    else {
+      canvas.onpointerdown(e);
+      if (stroke) finish(e);
+    }
+  },
+  interrupt() {
+    if (!stroke) return;
+    stroke = null;
+    scheduler.run(() => renderWork(currentWork));
+  },
+});
 function showEditorError(error) {
   console.error(error);
   const message = error?.code?.startsWith("artwork-")
@@ -876,6 +944,7 @@ scheduler.onRefit(async () => {
     sameSurface(surfaceOf(scene), surface)
   )
     return;
+  resetZoom();
   await renderWork(currentWork);
   await save();
 });

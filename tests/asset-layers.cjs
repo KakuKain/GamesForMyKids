@@ -23,9 +23,8 @@ const fs = require("node:fs"),
     for (const colored of [false, true]) {
       const tint = (s) =>
         colored
-          ? s.replace(
-              /(<[^>]*data-region="[^"]+"[^>]*fill=")white/g,
-              "$1#ff7399",
+          ? s.replace(/<[^>]+data-region="[^"]+"[^>]*>/g, (tag) =>
+              tag.replace('fill="white"', 'fill="#ff7399"'),
             )
           : s;
       const reconstructed = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="${bundle.viewBox.join(" ")}">${tint(bundle.paint)}${bundle.lines}</svg>`;

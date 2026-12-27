@@ -52,6 +52,12 @@ main {
   overflow: hidden;
   background: white;
 }
+#sheet-view {
+  position: absolute;
+  inset: 0;
+  transform-origin: 0 0;
+  touch-action: none;
+}
 #coloring,
 #drawing {
   position: absolute;

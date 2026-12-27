@@ -43,3 +43,13 @@ test("the font ships in the offline shell under its own name", () => {
   // The license reserves the original names for the original font.
   assert.doesNotMatch(read("styles/base.css").toString(), /huninn/i);
 });
+
+test("category covers use the offline Bopomofo subset", () => {
+  const file = "assets/fonts/category-bopomofo.woff2";
+  assert.equal(read(file).subarray(0, 4).toString(), "wOF2");
+  assert.ok(read("offline-shell.js").includes("./" + file));
+  assert.match(
+    read("styles/home.css").toString(),
+    /\[data-view="categories"\] button span\s*\{\s*font-family: "Playground Bopomofo"/,
+  );
+});
