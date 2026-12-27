@@ -1,7 +1,7 @@
 import {
   ART_CATALOG,
   ART_METADATA,
-} from "../assets/coloring/catalog.js?v=1.0.0-beta.18";
+} from "../assets/coloring/catalog.js?v=1.0.0-beta.19";
 export const ART_CACHE = "little-art-studio-art-v1";
 const ROOT = new URL("../", import.meta.url);
 // An offline sheet needs its layered bundle and its grid thumbnail.
@@ -49,7 +49,10 @@ export async function downloadCategory(category, progress) {
       progress(++completed, items.length);
     }
   }
-  await Promise.all([worker(), worker()]);
+  // Do not enable removal while the other download is still writing.
+  const results = await Promise.allSettled([worker(), worker()]);
+  const failed = results.find((r) => r.status === "rejected");
+  if (failed) throw failed.reason;
   return { ready: completed, total: items.length };
 }
 // Deletes artwork a newer cached copy has replaced. An outdated copy stays
@@ -111,4 +114,35 @@ export async function cacheThumbnails() {
     }
   }
   await Promise.all([worker(), worker()]);
+}
+
+// Keep the small gallery thumbnails, retired sheets and other app scopes.
+// Only full downloadable bundles of this category can be removed.
+async function categoryBundles(cache, category) {
+  const paths = new Set(
+    ART_CATALOG.filter((i) => i.category === category).map(
+      (i) => new URL(ART_METADATA[i.id].bundle, ROOT).href,
+    ),
+  );
+  return (await cache.keys()).filter((request) => {
+    const url = new URL(request.url);
+    url.search = "";
+    return paths.has(url.href);
+  });
+}
+export async function categorySpace(category) {
+  if (!("caches" in globalThis)) return null;
+  const cache = await caches.open(ART_CACHE);
+  const files = await categoryBundles(cache, category);
+  let bytes = 0;
+  for (const file of files) {
+    const hit = await cache.match(file);
+    if (hit) bytes += (await hit.blob()).size;
+  }
+  return { bytes, files: files.length };
+}
+export async function removeCategory(category) {
+  const cache = await caches.open(ART_CACHE);
+  const files = await categoryBundles(cache, category);
+  for (const file of files) await cache.delete(file);
 }

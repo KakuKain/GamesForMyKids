@@ -4,6 +4,7 @@ export function createDrafts(notify) {
   const pending = new Map();
   return {
     get: (scene) => pending.get(scene),
+    snapshot: () => structuredClone([...pending.values()]),
     get unsaved() {
       return pending.size > 0;
     },

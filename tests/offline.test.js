@@ -73,3 +73,44 @@ test("warming the gallery skips cached thumbnails, tolerates failures and never 
   );
   assert.equal((await categoryStatus("ocean")).ready, 0);
 });
+
+test("category cleanup removes full bundles across revisions only in this installation", async () => {
+  const { categorySpace, removeCategory } = await import(
+    "../modules/offline.js"
+  );
+  entries.clear();
+  const [bundle, thumb] = artworkURLs("dolphin");
+  const outdated = bundle.split("?")[0] + "?rev=old";
+  const keep = [
+    thumb,
+    artworkURLs("kitty")[0],
+    "assets/coloring/anna.svg",
+    "../other/" + bundle,
+    "assets/coloring/prepared/retired.json",
+    "./index.html",
+  ];
+  [bundle, outdated, ...keep].forEach(put);
+  assert.deepEqual(await categorySpace("ocean"), { files: 2, bytes: 2 });
+  await removeCategory("ocean");
+  assert.ok(keep.every(has));
+  assert.ok(!has(bundle) && !has(outdated));
+  assert.deepEqual(await categorySpace("ocean"), { files: 0, bytes: 0 });
+});
+
+test("failed download waits for other cache writes before cleanup can run", async (t) => {
+  const { downloadCategory } = await import("../modules/offline.js");
+  entries.clear();
+  let calls = 0,
+    finished = false;
+  t.mock.method(globalThis, "fetch", async () => {
+    if (++calls === 1) throw Error("first download failed");
+    await new Promise((r) => setTimeout(r, 15));
+    finished = true;
+    return new Response("unavailable", { status: 503 });
+  });
+  await assert.rejects(
+    downloadCategory("ocean", () => {}),
+    /first download failed/,
+  );
+  assert.equal(finished, true);
+});

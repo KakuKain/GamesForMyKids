@@ -2,7 +2,7 @@ import {
   createWork,
   validWork,
   hasVisibleContent,
-} from "./history.js?v=1.0.0-beta.18";
+} from "./history.js?v=1.0.0-beta.19";
 
 function transaction(db, store, mode, action) {
   return new Promise((resolve, reject) => {
@@ -142,8 +142,99 @@ export async function openStudio(
         );
     });
   }
+  // Some WebKit storage environments reject Blob writes even when the
+  // database itself is writable. Retry only after the transaction aborted.
+  let textImages = false;
+  async function withImages(states, commit) {
+    const targets = states.filter((s) => s?.pixels instanceof Blob);
+    if (!targets.length) return commit();
+    if (!textImages) {
+      try {
+        return await commit();
+      } catch (error) {
+        if (!["UnknownError", "DataCloneError"].includes(error?.name))
+          throw error;
+        textImages = true;
+      }
+    }
+    for (const target of targets) {
+      target.pixels = await new Promise((resolve, reject) => {
+        const reader = new FileReader();
+        reader.onload = () => resolve(reader.result);
+        reader.onerror = () => reject(reader.error);
+        reader.readAsDataURL(target.pixels);
+      });
+    }
+    return commit();
+  }
+  function merge(entries) {
+    if (closed) throw closedError();
+    // Read and merge under the same write lock. add() never replaces an
+    // existing picture, even when another tab restores the same file.
+    return new Promise((resolve, reject) => {
+      const tx = db.transaction(["state", "works", "art"], "readwrite");
+      const works = tx.objectStore("works"),
+        art = tx.objectStore("art"),
+        state = tx.objectStore("state");
+      const current = works.getAll(),
+        legacy = art.getAll();
+      let added = 0,
+        failure;
+      legacy.onsuccess = () => {
+        try {
+          const existing = new Map(current.result.map((w) => [w.id, w]));
+          const seen = new Set(
+            [
+              ...current.result.filter((w) => w.restoreRevision === w.revision),
+              ...legacy.result,
+            ]
+              .map((w) => w.restoreChecksum)
+              .filter(Boolean),
+          );
+          const dates = new Set(legacy.result.map((a) => a.id));
+          for (const entry of entries) {
+            const { work, checksum } = entry;
+            if (seen.has(checksum)) continue;
+            seen.add(checksum);
+            if (work) {
+              const local = existing.get(work.id);
+              if (
+                local &&
+                local.storageToken &&
+                local.storageToken === work.storageToken &&
+                local.revision === work.revision
+              )
+                continue;
+              const copy = {
+                ...work,
+                id: crypto.randomUUID(),
+                storageToken: crypto.randomUUID(),
+                restoreChecksum: checksum,
+                restoreRevision: work.revision,
+              };
+              works.add(copy);
+              state.put(summarize(copy), SUMMARY + copy.id);
+            } else {
+              if (entry.sameLocalImage && dates.has(entry.id)) continue;
+              let id = entry.id;
+              while (dates.has(id)) id++;
+              dates.add(id);
+              art.add({ id, image: entry.image, restoreChecksum: checksum });
+            }
+            added++;
+          }
+        } catch (error) {
+          failure = error;
+          tx.abort();
+        }
+      };
+      tx.oncomplete = () => resolve({ added, skipped: entries.length - added });
+      tx.onabort = () => reject(failure || tx.error);
+    });
+  }
   const studio = {
     async active() {
+      let converted = false;
       if (closed) throw closedError();
       // Reserve the migration in the same transaction as the copy. Keep the
       // original backup, but never import it again after removal.
@@ -178,9 +269,11 @@ export async function openStudio(
               return;
             const migrated = createWork(legacy.scene, legacy);
             if (
+              !textImages &&
               typeof legacy.pixels === "string" &&
               legacy.pixels.startsWith("data:image/png;base64,")
             ) {
+              converted = true;
               const binary = atob(legacy.pixels.split(",")[1]);
               migrated.base = {
                 ...legacy,
@@ -201,6 +294,14 @@ export async function openStudio(
         }
         tx.oncomplete = () => resolve(result);
         tx.onabort = () => reject(tx.error);
+      }).catch((error) => {
+        if (
+          !converted ||
+          !["UnknownError", "DataCloneError"].includes(error?.name)
+        )
+          throw error;
+        textImages = true;
+        return studio.active();
       });
     },
     async save(work) {
@@ -208,7 +309,11 @@ export async function openStudio(
       if (closed) throw closedError();
       const snapshot = structuredClone(work);
       const previous = writes.get(work);
-      const commit = () => write(work, snapshot);
+      const commit = () =>
+        withImages(
+          [snapshot.base, ...(snapshot.checkpoints || []).map((c) => c.state)],
+          () => write(work, snapshot),
+        );
       const pending = previous ? previous.then(commit, commit) : commit();
       writes.set(work, pending);
       try {
@@ -244,6 +349,18 @@ export async function openStudio(
         tx.onabort = () => reject(tx.error);
       });
     },
+    // Read both generations in one consistent snapshot without changing activeId.
+    async snapshot() {
+      if (closed) throw closedError();
+      return new Promise((resolve, reject) => {
+        const tx = db.transaction(["works", "art"], "readonly");
+        const works = tx.objectStore("works").getAll(),
+          art = tx.objectStore("art").getAll();
+        tx.oncomplete = () => resolve({ works: works.result, art: art.result });
+        tx.onabort = () => reject(tx.error);
+      });
+    },
+    restore: merge,
     async forScene(scene) {
       const all = await run("works", "readonly", (s) =>
         s.index("scene").getAll(scene),

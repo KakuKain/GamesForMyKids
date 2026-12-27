@@ -1,21 +1,20 @@
-import { installZoom } from "./modules/zoom.js?v=1.0.0-beta.18";
+import { installParentControls } from "./modules/parent-controls.js?v=1.0.0-beta.19";
+import { installZoom } from "./modules/zoom.js?v=1.0.0-beta.19";
 import {
   createDrafts,
   downloadStatus,
-} from "./modules/drafts.js?v=1.0.0-beta.18";
+} from "./modules/drafts.js?v=1.0.0-beta.19";
 import {
   installUI,
   syncSizes,
   setStatus,
   holdToOpen,
   onHold,
-} from "./modules/ui.js?v=1.0.0-beta.18";
+} from "./modules/ui.js?v=1.0.0-beta.19";
 import {
   cacheThumbnails,
-  categoryStatus,
-  downloadCategory,
   pruneArtCache,
-} from "./modules/offline.js?v=1.0.0-beta.18";
+} from "./modules/offline.js?v=1.0.0-beta.19";
 import {
   createWork,
   record,
@@ -24,31 +23,31 @@ import {
   moveCursor,
   addCheckpoint,
   hasVisibleContent,
-} from "./modules/history.js?v=1.0.0-beta.18";
+} from "./modules/history.js?v=1.0.0-beta.19";
 import {
   soundOn,
   setSoundOn,
   sounds,
-} from "./modules/sound.js?v=1.0.0-beta.18";
+} from "./modules/sound.js?v=1.0.0-beta.19";
 import {
   installMusic,
   musicVolume,
   setMusicVolume,
   updateMusic,
-} from "./modules/music.js?v=1.0.0-beta.18";
-import { celebrate } from "./modules/game-kit.js?v=1.0.0-beta.18";
-import { openStudio } from "./modules/storage.js?v=1.0.0-beta.18";
-import { createPainter } from "./modules/painter.js?v=1.0.0-beta.18";
+} from "./modules/music.js?v=1.0.0-beta.19";
+import { celebrate } from "./modules/game-kit.js?v=1.0.0-beta.19";
+import { openStudio } from "./modules/storage.js?v=1.0.0-beta.19";
+import { createPainter } from "./modules/painter.js?v=1.0.0-beta.19";
 import {
   ART_CATALOG,
   ART_CATEGORIES,
-} from "./assets/coloring/catalog.js?v=1.0.0-beta.18";
+} from "./assets/coloring/catalog.js?v=1.0.0-beta.19";
 import {
   loadArtwork,
   thumbnailURL,
   installImageRecovery,
-} from "./modules/assets.js?v=1.0.0-beta.18";
-import { loadRegions } from "./modules/regions.js?v=1.0.0-beta.18";
+} from "./modules/assets.js?v=1.0.0-beta.19";
+import { loadRegions } from "./modules/regions.js?v=1.0.0-beta.19";
 import {
   surfaceFor,
   sameSurface,
@@ -57,21 +56,21 @@ import {
   toPixel,
   CANVAS_WIDTH,
   previewCrop,
-} from "./modules/surface.js?v=1.0.0-beta.18";
+} from "./modules/surface.js?v=1.0.0-beta.19";
 import {
   fillOperations,
   FILL_VERSION,
-} from "./modules/migrations.js?v=1.0.0-beta.18";
+} from "./modules/migrations.js?v=1.0.0-beta.19";
 import {
   planReplay,
   strokePen,
   pixelPlacement,
-} from "./modules/renderer.js?v=1.0.0-beta.18";
-import { createScheduler } from "./modules/scheduler.js?v=1.0.0-beta.18";
-import { PALETTE } from "./modules/palette.js?v=1.0.0-beta.18";
-import { installAppSupport } from "./modules/install.js?v=1.0.0-beta.18";
-import { createBlocksGame } from "./modules/game-blocks.js?v=1.0.0-beta.18";
-import { createRestaurantGame } from "./modules/game-restaurant.js?v=1.0.0-beta.18";
+} from "./modules/renderer.js?v=1.0.0-beta.19";
+import { createScheduler } from "./modules/scheduler.js?v=1.0.0-beta.19";
+import { PALETTE } from "./modules/palette.js?v=1.0.0-beta.19";
+import { installAppSupport } from "./modules/install.js?v=1.0.0-beta.19";
+import { createBlocksGame } from "./modules/game-blocks.js?v=1.0.0-beta.19";
+import { createRestaurantGame } from "./modules/game-restaurant.js?v=1.0.0-beta.19";
 installImageRecovery(document, window);
 const $ = (id) => document.getElementById(id),
   canvas = $("drawing"),
@@ -1209,6 +1208,7 @@ let updatePending = false;
 function refreshAfterUpdate() {
   if (
     !updatePending ||
+    parentBusy() ||
     !ready ||
     scheduler.busy ||
     stroke ||
@@ -1222,6 +1222,7 @@ function refreshAfterUpdate() {
     if (
       saved &&
       !drafts.unsaved &&
+      !parentBusy() &&
       !scheduler.busy &&
       !stroke &&
       document.body.classList.contains("at-home") &&
@@ -1279,36 +1280,14 @@ for (const category of ART_CATEGORIES) {
   option.textContent = category.name;
   offlineSelect.append(option);
 }
-async function showOfflineStatus() {
-  try {
-    const status = await categoryStatus(offlineSelect.value);
-    $("offline-status").textContent =
-      `可離線使用 ${status.ready} / ${status.total} 張`;
-    $("offline-download").disabled = status.ready === status.total;
-  } catch {
-    $("offline-status").textContent = "此瀏覽器無法保存離線圖片";
-  }
-}
-offlineSelect.onchange = showOfflineStatus;
-$("offline-download").onclick = async () => {
-  const button = $("offline-download");
-  button.disabled = true;
-  offlineSelect.disabled = true;
-  try {
-    await downloadCategory(offlineSelect.value, (ready, total) => {
-      $("offline-status").textContent = `下載中 ${ready} / ${total} 張`;
-    });
-    await pruneArtCache().catch(() => {});
-    await showOfflineStatus();
-  } catch (error) {
-    $("offline-status").textContent = error.message;
-    button.disabled = false;
-  } finally {
-    offlineSelect.disabled = false;
-  }
-};
-$("about-modal").addEventListener("toggle", (e) => {
-  if (e.newState === "open") showOfflineStatus();
+const parentBusy = installParentControls({
+  getStudio: () => studio,
+  drafts,
+  save,
+  download: downloadBlob,
+  canStart: () => ready && !scheduler.busy && !stroke,
+  onRestored: () => markDrawn(),
+  onIdle: refreshAfterUpdate,
 });
 // The sound switch turns off everything, music included; the music's
 // volume can be set only while there is sound.

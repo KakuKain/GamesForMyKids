@@ -18,14 +18,14 @@
       type="font/woff2"
       crossorigin
     />
-    <link rel="stylesheet" href="styles/base.css?v=1.0.0-beta.18" />
-    <link rel="stylesheet" href="styles/home.css?v=1.0.0-beta.18" />
-    <link rel="stylesheet" href="styles/editor.css?v=1.0.0-beta.18" />
-    <link rel="stylesheet" href="styles/parents.css?v=1.0.0-beta.18" />
-    <link rel="stylesheet" href="styles/celebration.css?v=1.0.0-beta.18" />
-    <link rel="stylesheet" href="styles/games.css?v=1.0.0-beta.18" />
-    <link rel="stylesheet" href="styles/game-blocks.css?v=1.0.0-beta.18" />
-    <link rel="stylesheet" href="styles/game-restaurant.css?v=1.0.0-beta.18" />
+    <link rel="stylesheet" href="styles/base.css?v=1.0.0-beta.19" />
+    <link rel="stylesheet" href="styles/home.css?v=1.0.0-beta.19" />
+    <link rel="stylesheet" href="styles/editor.css?v=1.0.0-beta.19" />
+    <link rel="stylesheet" href="styles/parents.css?v=1.0.0-beta.19" />
+    <link rel="stylesheet" href="styles/celebration.css?v=1.0.0-beta.19" />
+    <link rel="stylesheet" href="styles/games.css?v=1.0.0-beta.19" />
+    <link rel="stylesheet" href="styles/game-blocks.css?v=1.0.0-beta.19" />
+    <link rel="stylesheet" href="styles/game-restaurant.css?v=1.0.0-beta.19" />
   </head>
   <body class="at-home">
     <section id="home" aria-label="選擇遊戲">
@@ -256,7 +256,7 @@
         <h2>關於遊樂園</h2>
         <button class="dismiss" aria-label="關閉">✕</button>
       </div>
-      <p class="app-version">版本 <span data-release>v1.0.0-beta.18</span></p>
+      <p class="app-version">版本 <span data-release>v1.0.0-beta.19</span></p>
       <section class="sound-controls">
         <h3>聲音</h3>
         <label
@@ -276,11 +276,28 @@
         <button id="install-app" hidden>安裝小小遊樂園</button>
         <p id="install-status" role="status"></p>
       </section>
+      <section class="offline-controls backup-controls">
+        <h3>作品備份與還原</h3>
+        <p>
+          備份包含可編輯的畫作和舊版圖片，不含遊戲進度。請將檔案另存到安全的地方。
+        </p>
+        <button id="backup-export">下載作品備份</button>
+        <button id="backup-import">從備份檔還原</button>
+        <input
+          id="backup-file"
+          type="file"
+          accept=".json,application/json"
+          hidden
+        />
+        <p id="backup-status" role="status"></p>
+      </section>
       <section class="offline-controls">
-        <h3>離線圖片</h3>
+        <h3>儲存空間與離線圖片</h3>
+        <p id="storage-usage"></p>
         <label for="offline-category" class="sr-only">下載圖片分類</label
         ><select id="offline-category"></select
         ><button id="offline-download">下載這個分類</button>
+        <button id="offline-remove" disabled>移除這個分類的離線圖檔</button>
         <p id="offline-status" role="status"></p>
       </section>
       <details class="credits-list">
@@ -387,6 +404,6 @@
       <div id="artworks"></div>
     </dialog>
     <div id="notice" role="status" hidden></div>
-    <script type="module" src="app.js?v=1.0.0-beta.18"></script>
+    <script type="module" src="app.js?v=1.0.0-beta.19"></script>
   </body>
 </html>
